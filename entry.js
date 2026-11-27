@@ -179,6 +179,15 @@ function fatal(error) {
   )
 }
 
+/** 给一个可能卡住的 Promise 加上限：目录接口要逐个提供方去问，不能让一个慢的拖住整个目录。 */
+function withTimeout(promise, ms) {
+  let timer
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout after ${String(ms)}ms`)), ms)
+  })
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
+}
+
 /** 可被 abort 叫醒的 sleep；用 Promise 是为了不占一个真实定时器去等。 */
 function sleep(ms, signal) {
   if (ms <= 0) return Promise.resolve()
@@ -521,7 +530,7 @@ function createBurner(ctx, cfg, log) {
    * @param {boolean} force - 跳过缓存。
    */
   async function catalog(force = false) {
-    if (!force && catalogCache.built && Date.now() - catalogCache.at < 30_000) {
+    if (!force && catalogCache.built && Date.now() - catalogCache.at < catalogCache.ttl) {
       return { ok: true, providers: catalogCache.providers, provider: cfg.provider, model: cfg.model }
     }
     const providers = []
@@ -532,15 +541,23 @@ function createBurner(ctx, cfg, log) {
           const id = typeof item === 'string' ? item : item?.id
           if (typeof id !== 'string' || id === '') continue
           let models = []
+          let failed = false
           try {
-            const found = typeof ctx.llm.listModels === 'function' ? await ctx.llm.listModels(id) : []
+            const found = typeof ctx.llm.listModels === 'function' ? await withTimeout(ctx.llm.listModels(id), 8000) : []
             models = (Array.isArray(found) ? found : [])
               .filter((model) => typeof model?.id === 'string' && model.id !== '')
               .map((model) => ({ id: model.id, name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id }))
           } catch {
-            /* 这个提供方的目录拉不到：照常列出来，只是模型列表为空 */
+            // 拉不到不等于没有模型（多半是那个提供方的接口不通或太慢）：
+            // 标成 failed 让设置页说明原因，并且很快重试，而不是当成"没有可用模型"灰 30 秒。
+            failed = true
           }
-          providers.push({ id, name: typeof item?.displayName === 'string' && item.displayName !== '' ? item.displayName : id, models })
+          providers.push({
+            id,
+            name: typeof item?.displayName === 'string' && item.displayName !== '' ? item.displayName : id,
+            models,
+            error: failed,
+          })
         }
       }
     } catch {
@@ -558,7 +575,9 @@ function createBurner(ctx, cfg, log) {
       }
     }
     if (cfg.provider !== '') ensure(cfg.provider, cfg.model)
-    catalogCache = { built: true, at: Date.now(), providers }
+    // 全部拉成功就缓存 30 秒；有失败的只缓存 5 秒，给下一次重试留机会。
+    const ttl = providers.some((item) => item.error) ? 5_000 : 30_000
+    catalogCache = { built: true, at: Date.now(), ttl, providers }
     return { ok: true, providers, provider: cfg.provider, model: cfg.model }
   }
 
@@ -597,7 +616,7 @@ function createBurner(ctx, cfg, log) {
    * 只影响设置页文案，不影响燃烧行为——所以运行中改也不用重建流。
    * @param {string} name - 'auto' | 'zh' | 'en'。
    */
-  let catalogCache = { built: false, at: 0, providers: [] }
+  let catalogCache = { built: false, at: 0, ttl: 0, providers: [] }
 
   function setLocale(name) {
     const key = String(name ?? '').trim().toLowerCase()
@@ -662,7 +681,7 @@ export function apply(ctx, config) {
   // 挂载时拉一次目录写进日志：确认宿主 llm 服务的目录接口可用，也方便排查"设置页没有提供方按钮"。
   void burner
     .catalog()
-    .then((found) => log(`[token-burner] 模型目录：${found.providers.map((item) => `${item.id}(${String(item.models.length)})`).join(' ') || '（空）'} ｜ 当前 ${found.provider || '—'}/${found.model || '—'}`))
+    .then((found) => log(`[token-burner] 模型目录：${found.providers.map((item) => `${item.id}${item.error ? '!' : ''}(${String(item.models.length)})`).join(' ') || '（空）'} ｜ 当前 ${found.provider || '—'}/${found.model || '—'}`))
     .catch((error) => log(`[token-burner] 模型目录读取失败：${describe(error)}`))
   const disposers = []
   const json = (res, status, body) => {

@@ -196,6 +196,7 @@ const fullCatalog = {
     { id: 'asia', name: 'asia', models: [{ id: 'x', name: 'x' }] },
     { id: 'asia02', name: 'asia02', models: [] },
     { id: 'magpie', name: 'Magpie', models },
+    { id: 'flaky', name: 'flaky', models: [], error: true },
   ],
 }
 const full = renderWith([fullState, fullCatalog, '', ''])
@@ -214,14 +215,18 @@ assert.equal(selects[0].props.value, 'workbuddy/m7', '下拉选中当前模型')
 
 const buttons = nodes(full, (item) => item.type === 'button')
 // 3 个操作 + 5 个提供方 + 4 档 + 3 个语言
-assert.equal(buttons.length, 15, `按钮总数应为 15，实际 ${String(buttons.length)}`)
+assert.equal(buttons.length, 16, `按钮总数应为 16（3 操作 + 6 提供方 + 4 档 + 3 语言），实际 ${String(buttons.length)}`)
 assert.equal(buttons.filter((item) => item.props['data-on'] === '1').length, 3, '提供方 / 档位 / 语言各有一个选中')
 assert.equal(buttons[0].props.disabled, true, '运行中「开始」应禁用')
 // deepseek-official 和 asia02 在目录里没有模型：按钮置灰并带说明
-const providerButtons = buttons.filter((item) => buttons.indexOf(item) >= 3 && buttons.indexOf(item) <= 7)
-assert.equal(providerButtons.filter((item) => item.props.disabled === true).length, 2, '没有可用模型的提供方应置灰')
+const providerButtons = buttons.filter((item) => buttons.indexOf(item) >= 3 && buttons.indexOf(item) <= 8)
+assert.equal(providerButtons.length, 6, '应有 6 个提供方按钮')
+assert.equal(providerButtons.filter((item) => item.props.disabled === true).length, 3, '没有模型 / 目录拉不到的提供方应置灰')
 assert.equal(providerButtons[0].props.title, '这个提供方没有可用模型')
 assert.equal(providerButtons[4].props.title, undefined, '有模型的提供方不该带"没有模型"的提示')
+assert.equal(providerButtons[5].props.title, '模型目录暂时拉不到，稍后会自动重试', '目录报错的提供方要说"拉不到"而不是"没有模型"')
+// 禁用的按钮不会触发 hover，光靠 title 用户看不到原因，所以还要有一条看得见的提示
+assert.ok(text.includes('有 1 个提供方的模型目录暂时拉不到'), '目录拉取失败要有可见提示')
 // 下拉外面要有自己的箭头
 assert.equal(nodes(full, (item) => item.props?.className === 'tb-caret').length, 1, '模型下拉应带自绘箭头')
 assert.equal(buttons[1].props.disabled, false, '运行中「停止」应可点')

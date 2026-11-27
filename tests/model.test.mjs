@@ -41,10 +41,11 @@ function makeCtx(counter) {
     ctx: {
       llm: {
         listProviders() {
-          return [{ id: 'magpie', displayName: 'Magpie' }, { id: 'asia', displayName: 'asia' }]
+          return [{ id: 'magpie', displayName: 'Magpie' }, { id: 'asia', displayName: 'asia' }, { id: 'flaky', displayName: 'Flaky' }]
         },
         async listModels(provider) {
           counter.listed += 1
+          if (provider === 'flaky') throw new Error('ECONNRESET') // 接口不通：不是"没有模型"
           return (CATALOG[provider] ?? []).map((id) => ({ provider, id, name: id.toUpperCase() }))
         },
         async resolveModelInfo(provider, model) {
@@ -127,9 +128,12 @@ assert.deepEqual(
   [
     ['magpie', 'Magpie', 2],
     ['asia', 'asia', 2],
+    ['flaky', 'Flaky', 0],
   ],
-  '目录应带出两个提供方及各自的模型数',
+  '目录应带出三个提供方及各自的模型数',
 )
+// 拉不到目录 ≠ 没有模型：要标成 error，让设置页说清楚原因并且很快重试
+assert.deepEqual(catalog.providers.map((item) => item.error), [false, false, true], '只有接口报错的那个提供方带 error 标记')
 assert.equal(catalog.provider, 'magpie')
 const listedOnce = counter.listed
 

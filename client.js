@@ -44,6 +44,8 @@ window.__ModuleLoader__.load({
         modelRow: '模型',
         modelUnknown: '（目录里没有这个模型）',
         providerEmpty: '这个提供方没有可用模型',
+        providerError: '模型目录暂时拉不到，稍后会自动重试',
+        providerErrorHint: '有 {n} 个提供方的模型目录暂时拉不到（多半是网络原因），会自动重试，也可以点「刷新」。',
         groupPreset: '档位',
         groupLang: '语言',
         groupInfo: '详情',
@@ -103,6 +105,8 @@ window.__ModuleLoader__.load({
         modelRow: 'Model',
         modelUnknown: '(not in the catalog)',
         providerEmpty: 'No models available for this provider',
+        providerError: 'Model catalog unavailable right now; retried automatically',
+        providerErrorHint: '{n} provider catalog(s) could not be fetched (usually the network). They retry automatically, or press Refresh.',
         groupPreset: 'Preset',
         groupLang: 'Language',
         groupInfo: 'Details',
@@ -220,15 +224,34 @@ window.__ModuleLoader__.load({
       '.tb-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}',
     ].join('')
 
+    /** 样式内容变了，id 就要跟着变。 */
+    function cssVersion(text) {
+      let hash = 5381
+      for (let i = 0; i < text.length; i += 1) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0
+      return (hash >>> 0).toString(36)
+    }
+
+    /**
+     * 注样式。id 里带 CSS 内容的版本号，并且先清掉旧版本的 <style>。
+     *
+     * 踩过的坑：id 写死的时候，HMR 换了模块、旧的 <style> 还留在页面里，
+     * 新模块一看"同名 id 已存在"就不注了——于是界面逻辑是新的、样式是旧的
+     * （下拉没了箭头还超出边框、四格数字还是 3+1）。
+     */
     function useStyleOnce() {
       useEffect(() => {
         if (typeof document === 'undefined') return
-        if (!document.getElementById(CSS_TAG)) {
-          const el = document.createElement('style')
-          el.id = CSS_TAG
-          el.textContent = CSS
-          document.head.appendChild(el)
-        }
+        const id = `${CSS_TAG}.${cssVersion(CSS)}`
+        if (document.getElementById(id)) return
+        // 最早那几版的 <style> 只有 id、没有 data-css，要按 id 单独清一次
+        const legacy = document.getElementById(CSS_TAG)
+        if (legacy !== null) legacy.remove()
+        for (const stale of document.querySelectorAll(`style[data-css="${CSS_TAG}"]`)) stale.remove()
+        const el = document.createElement('style')
+        el.id = id
+        el.dataset.css = CSS_TAG
+        el.textContent = CSS
+        document.head.appendChild(el)
       }, [])
     }
 
@@ -388,16 +411,17 @@ window.__ModuleLoader__.load({
               { className: 'tb-chips' },
               providers.length === 0
                 ? h('span', { className: 'tb-hint tb-mono' }, providerId || '—')
-                : providers.map((item) =>
-                    seg(
+                : providers.map((item) => {
+                    const empty = item.models.length === 0
+                    return seg(
                       item.id,
                       item.id === providerId,
                       item.name,
-                      working || item.models.length === 0,
+                      working || empty,
                       () => pickProvider(item.id),
-                      item.models.length === 0 ? t('providerEmpty') : undefined,
-                    ),
-                  ),
+                      empty ? (item.error === true ? t('providerError') : t('providerEmpty')) : undefined,
+                    )
+                  }),
             ),
             h('span', null, t('modelRow')),
             h(
@@ -427,6 +451,9 @@ window.__ModuleLoader__.load({
                   ),
             ),
           ),
+          providers.some((item) => item.error === true)
+            ? h('div', { className: 'tb-hint', 'data-warn': '1' }, t('providerErrorHint', { n: providers.filter((item) => item.error === true).length }))
+            : null,
         )
 
       // ── 档位 ──

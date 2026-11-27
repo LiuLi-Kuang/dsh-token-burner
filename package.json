@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-burner",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A DSH plugin that burns API tokens at a controlled rate: starts on load, stops on demand, shows the rate in Settings.",
   "keywords": [
     "dsh",
